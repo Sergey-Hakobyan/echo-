@@ -1,17 +1,24 @@
+import styles from "./sphere.module.css";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 
 function Sphere({
   openness = 0,
   rotation = 0,
+  speaking = false,
+  analyserRef,
 }) {
   const containerRef = useRef(null);
 
   const opennessRef = useRef(openness);
   const rotationRef = useRef(rotation);
+  const speakingRef = useRef(speaking);
 
-  opennessRef.current = openness;
-  rotationRef.current = rotation;
+  useEffect(() => {
+    opennessRef.current = openness;
+    rotationRef.current = rotation;
+    speakingRef.current = speaking;
+  }, [openness, rotation, speaking]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -40,7 +47,8 @@ function Sphere({
 
     renderer.setSize(
       container.clientWidth,
-      container.clientHeight
+      container.clientHeight,
+      false
     );
 
     container.appendChild(
@@ -105,6 +113,18 @@ function Sphere({
 
     scene.add(sphere);
 
+    const resize = new ResizeObserver(() => {
+      renderer.setSize(container.clientWidth, container.clientHeight, false);
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+    });
+    resize.observe(container);
+    const samples = new Float32Array(1024);
+    const rest = positions.slice();
+    const position = geometry.getAttribute("position");
+    position.setUsage(THREE.DynamicDrawUsage);
+    let amplitude = 0;
+    let previousTime = performance.now();
     let animationId;
 
     let currentScale = 0.6;
@@ -144,11 +164,36 @@ function Sphere({
           currentScale) *
         0.05;
 
-      sphere.scale.set(
-        currentScale,
-        currentScale,
-        currentScale
-      );
+      const speaking = speakingRef.current;
+      const analyser = analyserRef.current;
+      const now = performance.now();
+      const seconds = (now - previousTime) / 1000;
+      previousTime = now;
+      sphere.scale.setScalar(currentScale);
+      if (speaking) {
+        let level = 0.55;
+        if (analyser) {
+          analyser.getFloatTimeDomainData(samples);
+          let power = 0;
+          for (const sample of samples) power += sample * sample;
+          level = Math.min(1, Math.sqrt(power / samples.length) * 6);
+        }
+        amplitude = THREE.MathUtils.damp(amplitude, level, level > amplitude ? 9 : 5, seconds);
+        const t = now / 460;
+        for (let i = 0; i < rest.length; i += 3) {
+          const x = rest[i], y = rest[i + 1], z = rest[i + 2];
+          const wave = Math.sin(t + 4 * y + 2 * x) + 0.5 * Math.sin(1.4 * t - 5 * z);
+          const radius = 1 + amplitude * (0.09 + 0.055 * wave);
+          positions[i] = x * radius;
+          positions[i + 1] = y * radius;
+          positions[i + 2] = z * radius;
+        }
+        position.needsUpdate = true;
+      } else if (amplitude) {
+        positions.set(rest);
+        amplitude = 0;
+        position.needsUpdate = true;
+      }
 
       renderer.render(
         scene,
@@ -161,18 +206,19 @@ function Sphere({
     return () => {
       cancelAnimationFrame(animationId);
 
+      resize.disconnect();
       geometry.dispose();
       material.dispose();
       renderer.dispose();
 
       renderer.domElement.remove();
     };
-  }, []);
+  }, [analyserRef]);
 
   return (
     <div
       ref={containerRef}
-      className="particle-sphere"
+      className={styles.particles}
     />
   );
 }

@@ -1,7 +1,11 @@
-.particle-sphere {
-  width: 600px;
-  height: 600px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.particles {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.particles canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }

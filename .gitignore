@@ -1,3 +1,7 @@
 node_modules
 .DS_Store
+/release/
 
+/.runtime/
+
+/electron/chat.node

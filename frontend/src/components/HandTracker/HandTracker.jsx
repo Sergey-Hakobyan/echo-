@@ -1,164 +1,65 @@
 import { useEffect, useRef } from "react";
-import {
-  FilesetResolver,
-  HandLandmarker,
-} from "@mediapipe/tasks-vision";
+import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
 
-function distance(a, b) {
-  return Math.sqrt(
-    (a.x - b.x) ** 2 +
-      (a.y - b.y) ** 2 +
-      (a.z - b.z) ** 2
-  );
+function grabPoint(hand) {
+  return { x: (hand[4].x + hand[8].x + hand[12].x) / 3, y: (hand[4].y + hand[8].y + hand[12].y) / 3, z: (hand[4].z + hand[8].z + hand[12].z) / 3 };
 }
 
-function getGrabPoint(hand) {
-  const thumb = hand[4];
-  const index = hand[8];
-  const middle = hand[12];
-
-  return {
-    x: (thumb.x + index.x + middle.x) / 3,
-    y: (thumb.y + index.y + middle.y) / 3,
-    z: (thumb.z + index.z + middle.z) / 3,
-  };
-}
-
-function HandTracker({ onOpennessChange = () => {} }) {
+export default function HandTracker({ onOpennessChange, onScroll, onError }) {
   const videoRef = useRef(null);
-
   useEffect(() => {
+    let cancelled = false;
     let animationId;
-
-    async function startCamera() {
+    let stream;
+    let landmarker;
+    async function start() {
       try {
-        const vision =
-          await FilesetResolver.forVisionTasks(
-            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm"
-          );
-
-        const handLandmarker =
-          await HandLandmarker.createFromOptions(
-            vision,
-            {
-              baseOptions: {
-                modelAssetPath:
-                  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-              },
-
-              runningMode: "VIDEO",
-
-              // Теперь ищем две руки
-              numHands: 2,
-            }
-          );
-
-        const stream =
-          await navigator.mediaDevices.getUserMedia({
-            video: true,
-          });
-
-        videoRef.current.srcObject = stream;
-
-        await videoRef.current.play();
-
-        function detectHands() {
-          const results =
-            handLandmarker.detectForVideo(
-              videoRef.current,
-              performance.now()
-            );
-
-          // Нам нужны ОБЕ руки
-          if (results.landmarks.length === 2) {
-            const leftHand =
-              results.landmarks[0];
-
-            const rightHand =
-              results.landmarks[1];
-
-            // Точка, за которую условно
-            // "держим" сферу каждой рукой
-            const leftPoint =
-              getGrabPoint(leftHand);
-
-            const rightPoint =
-              getGrabPoint(rightHand);
-
-            // Расстояние между руками
-            const handDistance =
-              distance(
-                leftPoint,
-                rightPoint
-              );
-
-            // Настройка диапазона
-            const minDistance = 0.25;
-            const maxDistance = 0.8;
-
-            const normalized =
-              (handDistance -
-                minDistance) /
-              (maxDistance -
-                minDistance);
-
-            const clamped =
-              Math.max(
-                0,
-                Math.min(1, normalized)
-              );
-
-            // Обновляем размер только когда
-            // видны обе руки
-            onOpennessChange(clamped);
+        const vision = await FilesetResolver.forVisionTasks(new URL("./wasm", document.baseURI).href);
+        if (cancelled) return;
+        landmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: new URL("./hand_landmarker.task", document.baseURI).href },
+          runningMode: "VIDEO", numHands: 2,
+        });
+        if (cancelled) { landmarker.close(); return; }
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        if (cancelled) { stream.getTracks().forEach((track) => track.stop()); landmarker.close(); return; }
+        const video = videoRef.current;
+        video.srcObject = stream;
+        await video.play();
+        if (cancelled) return;
+        let lastY;
+        let lastVideoTime = -1;
+        function detect() {
+          if (cancelled) return;
+          if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+            lastVideoTime = video.currentTime;
+            const results = landmarker.detectForVideo(video, performance.now());
+            if (results.landmarks.length === 2) {
+              lastY = undefined;
+              const a = grabPoint(results.landmarks[0]);
+              const b = grabPoint(results.landmarks[1]);
+              const distance = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+              onOpennessChange(Math.max(0, Math.min(1, (distance - 0.25) / 0.55)));
+            } else if (results.landmarks.length === 1 && onScroll) {
+              const y = results.landmarks[0][9].y;
+              if (lastY !== undefined) {
+                const dy = y - lastY;
+                if (Math.abs(dy) < 0.18 && Math.abs(dy) > 0.005) {
+                  onScroll(-dy * 1700);
+                  lastY = y;
+                } else if (Math.abs(dy) >= 0.18) lastY = y;
+              } else lastY = y;
+            } else lastY = undefined;
           }
-
-          // Если рук меньше двух —
-          // НИЧЕГО не делаем.
-          //
-          // Поэтому последнее значение
-          // размера сохраняется.
-
-          animationId =
-            requestAnimationFrame(
-              detectHands
-            );
+          animationId = requestAnimationFrame(detect);
         }
-
-        detectHands();
+        detect();
       } catch (error) {
-        console.error(
-          "Camera / MediaPipe error:",
-          error
-        );
+        if (!cancelled) { console.error("Camera / MediaPipe error:", error); onError?.(); }
       }
     }
-
-    startCamera();
-
-    return () => {
-      cancelAnimationFrame(animationId);
-
-      if (videoRef.current?.srcObject) {
-        videoRef.current.srcObject
-          .getTracks()
-          .forEach((track) =>
-            track.stop()
-          );
-      }
-    };
-  }, [onOpennessChange]);
-
-  return (
-    <video
-      ref={videoRef}
-      autoPlay
-      playsInline
-      muted
-      style={{ display: "none" }}
-    />
-  );
+    start();
+    return () => { cancelled = true; cancelAnimationFrame(animationId); stream?.getTracks().forEach((track) => track.stop()); landmarker?.close(); };
+  }, [onOpennessChange, onScroll, onError]);
+  return <video ref={videoRef} autoPlay playsInline muted style={{ display: "none" }} />;
 }
-
-
-export default HandTracker;

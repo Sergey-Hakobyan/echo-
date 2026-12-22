@@ -1,9 +1,13 @@
 {
   "name": "echo",
   "version": "1.0.0",
-  "main": "main.js",
+  "main": "electron/main.js",
   "scripts": {
-    "start": "electron ."
+    "setup:ai": "python3 -m venv .runtime && .runtime/bin/pip install -r scripts/requirements.txt && python3 scripts/fetch-models.py",
+    "start": "npm run build && electron .",
+    "build": "node scripts/build-native.js && npm run build --prefix frontend",
+    "build:mac": "npm run build && python3 scripts/build-mac.py",
+    "lint": "npm run lint --prefix frontend"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
